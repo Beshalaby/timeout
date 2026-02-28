@@ -32,6 +32,8 @@ class GroupViewModel: ObservableObject {
     @Published var currentUserRole: CircleMember.Role?
     @Published var errorMessage: String?
     @Published var activeProposals: [CircleProposal] = []
+
+    private var messageSubscriptionTask: Task<Void, Never>?
     
     var chatItems: [ChatItem] {
         let messsageItems = messages.map { ChatItem.message($0) }
@@ -49,13 +51,16 @@ class GroupViewModel: ObservableObject {
     
     func loadData() async {
         print("DEBUG: loadData() called")
+        // Cancel any existing subscription before starting fresh
+        messageSubscriptionTask?.cancel()
+        messageSubscriptionTask = nil
         do {
             guard let user = try await supabase.getCurrentUser() else {
                 print("DEBUG: No current user in loadData")
                 return
             }
             print("DEBUG: loadData for user: \(user.id)")
-            
+
             // 1. Get User's Circle
             // For MVP assuming 1 circle
             let circles = try await supabase.getMyCircles(userId: user.id)
@@ -83,13 +88,20 @@ class GroupViewModel: ObservableObject {
                 // 2. Get Messages
                 self.messages = try await supabase.getMessages(circleId: circleId)
                 
-                // 3. Subscribe
-                Task {
-                    for try await message in supabase.subscribeToMessages(circleId: circleId) {
-                         // Avoid duplicates if we just sent it
-                         if !self.messages.contains(where: { $0.id == message.id }) {
-                             self.messages.append(message)
-                         }
+                // 3. Subscribe — store the task so it can be cancelled on the next loadData() call
+                messageSubscriptionTask = Task {
+                    do {
+                        for try await message in supabase.subscribeToMessages(circleId: circleId) {
+                            guard !Task.isCancelled else { break }
+                            // Avoid duplicates if we just sent it
+                            if !self.messages.contains(where: { $0.id == message.id }) {
+                                self.messages.append(message)
+                            }
+                        }
+                    } catch {
+                        if !Task.isCancelled {
+                            print("DEBUG: Message subscription error: \(error)")
+                        }
                     }
                 }
             }
@@ -163,11 +175,13 @@ class GroupViewModel: ObservableObject {
             
             // 3. Clear local state
             print("DEBUG: Clearing local state...")
+            messageSubscriptionTask?.cancel()
+            messageSubscriptionTask = nil
             self.circle = nil
             self.messages = []
             self.members = []
             self.currentUserRole = nil
-            
+
             print("DEBUG: Successfully left circle")
         } catch {
             print("DEBUG: Leave error: \(error)")
@@ -199,6 +213,8 @@ class GroupViewModel: ObservableObject {
             try await supabase.deleteCircle(circleId: circleId)
             
             print("DEBUG: Circle deleted, clearing local state")
+            messageSubscriptionTask?.cancel()
+            messageSubscriptionTask = nil
             self.circle = nil
             self.messages = []
             self.members = []

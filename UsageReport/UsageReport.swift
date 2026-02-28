@@ -51,12 +51,9 @@ struct TotalActivityScrollableReport: DeviceActivityReportScene {
 
 struct TotalActivityScrollView: View {
     let activityReport: [AppDeviceActivity]
-    
+
     var body: some View {
-        ScrollView {
-            TotalActivityView(activityReport: activityReport)
-                .padding(.bottom, 40)
-        }
-        .background(Color.black)
+        TotalActivityView(activityReport: activityReport)
+            .padding(.bottom, 40)
     }
 }
