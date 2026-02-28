@@ -11,6 +11,7 @@ struct GroupView: View {
     @State private var showJoinSheet = false
     @State private var showCreateSheet = false
     @State private var showSettingsSheet = false
+    @State private var showInviteSheet = false
     @State private var animateGlow = false
     @State private var showDurationSheet = false
     @State private var selectedHours = 0
@@ -288,9 +289,7 @@ struct GroupView: View {
                     HStack(alignment: .top, spacing: 20) {
                         // Link/Share Icon Circle
                         Button {
-                            if let code = viewModel.circle?.joinCode {
-                                UIPasteboard.general.string = code
-                            }
+                            showInviteSheet = true
                         } label: {
                             VStack(spacing: 4) {
                                 ZStack {
@@ -322,6 +321,22 @@ struct GroupView: View {
                                 
                                 VStack(spacing: 4) {
                                     ZStack {
+                                        // Usage ring track
+                                        SwiftUI.Circle()
+                                            .stroke(Color.white.opacity(0.1), lineWidth: 2.5)
+                                            .frame(width: 52, height: 52)
+
+                                        // Usage ring progress (healthScore 0–100, 100 = full limit remaining)
+                                        let score = item.member.healthScore ?? 100
+                                        SwiftUI.Circle()
+                                            .trim(from: 0, to: CGFloat(score) / 100)
+                                            .stroke(
+                                                healthRingColor(score: score),
+                                                style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                                            )
+                                            .frame(width: 52, height: 52)
+                                            .rotationEffect(.degrees(-90))
+
                                         if isMe {
                                             SwiftUI.Circle()
                                                 .fill(Color(red: 0.2, green: 0.2, blue: 0.25))
@@ -340,7 +355,7 @@ struct GroupView: View {
                                                 )
                                                 .frame(width: 44, height: 44)
                                         }
-                                        
+
                                         if isMe {
                                             Text("Me")
                                                 .font(.system(size: 14, weight: .semibold))
@@ -500,6 +515,12 @@ struct GroupView: View {
                 .presentationDragIndicator(.visible)
         }
 
+        .sheet(isPresented: $showInviteSheet) {
+            InviteCodeSheet(joinCode: viewModel.circle?.joinCode ?? "")
+                .presentationDetents([.height(320)])
+                .presentationDragIndicator(.visible)
+        }
+
         .sheet(isPresented: $showDurationSheet) {
             DurationPickerSheet(hours: $selectedHours, minutes: $selectedMinutes) { durationString, plea in
                 Task {
@@ -510,6 +531,14 @@ struct GroupView: View {
             .presentationDragIndicator(.visible)
         }
     }
+    private func healthRingColor(score: Int) -> Color {
+        switch score {
+        case 67...100: return .green
+        case 34...66:  return .orange
+        default:       return .red
+        }
+    }
+
     private func hideKeyboard() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
@@ -519,6 +548,72 @@ struct GroupView: View {
             if let lastItem = viewModel.chatItems.last {
                 proxy.scrollTo(lastItem.id, anchor: .bottom)
             }
+        }
+    }
+}
+
+struct InviteCodeSheet: View {
+    let joinCode: String
+    @Environment(\.dismiss) var dismiss
+    @State private var copied = false
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.1, green: 0.06, blue: 0.16).ignoresSafeArea()
+
+            VStack(spacing: 28) {
+                // Header
+                VStack(spacing: 8) {
+                    ZStack {
+                        SwiftUI.Circle()
+                            .fill(Color.purple.opacity(0.2))
+                            .frame(width: 64, height: 64)
+                        Image(systemName: "link")
+                            .font(.system(size: 26, weight: .medium))
+                            .foregroundColor(.purple)
+                    }
+                    Text("Invite to Circle")
+                        .font(.title3).fontWeight(.bold)
+                        .foregroundColor(.white)
+                    Text("Share this code with a friend")
+                        .font(.subheadline)
+                        .foregroundColor(.gray)
+                }
+                .padding(.top, 8)
+
+                // Code display
+                Text(joinCode)
+                    .font(.system(size: 36, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+                    .tracking(8)
+                    .padding(.vertical, 20)
+                    .padding(.horizontal, 32)
+                    .background(Color.white.opacity(0.07))
+                    .cornerRadius(16)
+
+                // Copy button
+                Button {
+                    UIPasteboard.general.string = joinCode
+                    withAnimation { copied = true }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                        withAnimation { copied = false }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 16, weight: .semibold))
+                        Text(copied ? "Copied!" : "Copy Code")
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                    .foregroundColor(copied ? .green : .black)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .background(copied ? Color.green.opacity(0.2) : Color.white)
+                    .cornerRadius(14)
+                }
+                .padding(.horizontal, 24)
+            }
+            .padding(.horizontal, 24)
         }
     }
 }

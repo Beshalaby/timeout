@@ -292,83 +292,45 @@ struct GoalsView: View {
     }
     
     // MARK: - 3. Included Apps Section
-    // REPLACING original includedAppsSection with Active Blocks management
-    // MARK: - 3. Included Apps Section
-    // REPLACING original includedAppsSection with Active Blocks management
     private var includedAppsSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("ACTIVE BLOCKS")
                 .font(.system(size: 12, weight: .bold))
                 .foregroundColor(.gray)
                 .tracking(1)
-            
-            // Grid of active blocks
+
             if !viewModel.blocks.isEmpty {
-                LazyVGrid(columns: [
-                    GridItem(.flexible(), spacing: 16),
-                    GridItem(.flexible(), spacing: 16)
-                ], spacing: 16) {
+                VStack(spacing: 10) {
                     ForEach(viewModel.blocks) { block in
-                        BlockSquareView(block: block) {
+                        BlockRowView(block: block) {
                             withAnimation {
                                 viewModel.deleteBlock(block)
                             }
                         }
                     }
-                    
-                    // Add Block Button (Square) - Optional to put it in grid, but user asked for "squares in the goals page". 
-                    // Keeping the logic simple: Existing blocks in grid, then the add button below or as the last item.
-                    // Let's put the add button as the last item in the grid for a cool layout.
-                    
-                    Button {
-                        selectedGoalType = nil
-                        isAddBlockSheetPresented = true
-                    } label: {
-                        VStack(spacing: 12) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 24, weight: .semibold))
-                                .foregroundColor(.white.opacity(0.5))
-                            
-                            Text("New Block")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundColor(.white.opacity(0.5))
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .aspectRatio(1, contentMode: .fit)
-                        .background(
-                            RoundedRectangle(cornerRadius: 24)
-                                .stroke(style: StrokeStyle(lineWidth: 2, dash: [6]))
-                                .foregroundColor(Color.white.opacity(0.1))
-                                .background(Color.white.opacity(0.02).cornerRadius(24))
-                        )
-                    }
                 }
-            } else {
-                 // Empty state or just the add button
-                 Button {
-                     selectedGoalType = nil
-                     isAddBlockSheetPresented = true
-                 } label: {
-                     HStack {
-                         Image(systemName: "plus")
-                             .font(.system(size: 18, weight: .bold))
-                         Text("Add Block")
-                             .font(.system(size: 16, weight: .semibold))
-                     }
-                     .foregroundColor(.white.opacity(0.8))
-                     .frame(maxWidth: .infinity)
-                     .padding(.vertical, 16)
-                     .background(
-                         RoundedRectangle(cornerRadius: 24)
-                             .stroke(style: StrokeStyle(lineWidth: 2, dash: [5]))
-                             .foregroundColor(Color.white.opacity(0.2))
-                             .background(Color.white.opacity(0.05).cornerRadius(24))
-                     )
-                 }
-                 .buttonStyle(ScaleButtonStyle())
             }
-            
 
+            Button {
+                selectedGoalType = nil
+                isAddBlockSheetPresented = true
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 14, weight: .bold))
+                    Text("New Block")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                .foregroundColor(.white.opacity(0.6))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(
+                    RoundedRectangle(cornerRadius: 16)
+                        .stroke(style: StrokeStyle(lineWidth: 1.5, dash: [6]))
+                        .foregroundColor(Color.white.opacity(0.15))
+                        .background(Color.white.opacity(0.02).cornerRadius(16))
+                )
+            }
         }
     }
     
@@ -934,7 +896,98 @@ struct BlockSquareView: View {
     }
 }
 
+struct BlockRowView: View {
+    let block: BlockItem
+    let onDelete: () -> Void
 
+    var body: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                SwiftUI.Circle()
+                    .fill(Color(hex: block.colorHex).opacity(0.2))
+                    .frame(width: 36, height: 36)
+                Image(systemName: block.icon)
+                    .font(.system(size: 15))
+                    .foregroundColor(Color(hex: block.colorHex))
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(block.name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    if block.isActive {
+                        Text("ACTIVE")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundColor(.green)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.green.opacity(0.15))
+                            .cornerRadius(4)
+                    }
+                }
+                if block.isScheduled {
+                    HStack(spacing: 4) {
+                        Image(systemName: "clock.fill")
+                            .font(.caption2)
+                        Text(formatSchedule(block))
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundColor(.white.opacity(0.4))
+                } else {
+                    Text(formatTime(block.limitMinutes))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.white.opacity(0.4))
+                }
+            }
+
+            Spacer()
+
+            Menu {
+                if block.isActive {
+                    Text("Block is Active")
+                    Text("Cannot delete while restricted")
+                } else {
+                    Button(role: .destructive, action: onDelete) {
+                        Label("Delete", systemImage: "trash")
+                    }
+                }
+            } label: {
+                Image(systemName: block.isActive ? "lock.fill" : "ellipsis")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(block.isActive ? .white.opacity(0.4) : .white.opacity(0.3))
+                    .padding(8)
+                    .background(Color.white.opacity(0.001))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(red: 0.15, green: 0.12, blue: 0.22).opacity(0.5))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16)
+                        .stroke(block.isActive ? Color.green.opacity(0.3) : Color.white.opacity(0.08), lineWidth: 1)
+                )
+        )
+    }
+
+    func formatTime(_ minutes: Double) -> String {
+        let h = Int(minutes) / 60
+        let m = Int(minutes) % 60
+        if h > 0 { return "\(h)h \(m)m / day" }
+        return "\(m)m / day"
+    }
+
+    func formatSchedule(_ block: BlockItem) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "h a"
+        let start = formatter.string(from: block.startTime)
+        let end = formatter.string(from: block.endTime)
+        return "\(start) - \(end)"
+    }
+}
 
 // MARK: - Fancy Time Editor
 struct TimeLimitEditor: View {

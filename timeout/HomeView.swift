@@ -171,12 +171,15 @@ struct HomeView: View {
             }
             .onAppear {
                 refreshData()
-                // Ensure group data is loaded
                 Task {
                     if groupVM.circle == nil {
                         await groupVM.loadData()
                     }
                     await groupVM.loadMembersWithProfiles()
+                    syncUsageData()
+                    // DeviceActivityReport extension runs asynchronously after the view renders.
+                    // Wait for it to finish writing the updated cache, then re-sync.
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
                     syncUsageData()
                 }
             }
@@ -184,9 +187,12 @@ struct HomeView: View {
                 if newPhase == .active {
                     print("📱 App became active, refreshing screen time...")
                     refreshData()
-                    syncUsageData() // Sync on return
+                    syncUsageData()
                     Task {
-                        await groupVM.loadMembersWithProfiles() // Refresh friends
+                        await groupVM.loadMembersWithProfiles()
+                        // Re-sync after extension has had time to update cache
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                        syncUsageData()
                     }
                 }
             }
@@ -195,6 +201,7 @@ struct HomeView: View {
                     .environmentObject(screenTimeVM)
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
+                    .presentationBackground(.black)
             }
             .sheet(isPresented: $showLimitSettings) {
                 LimitSettingsView()
@@ -203,15 +210,24 @@ struct HomeView: View {
     }
     
     private func syncUsageData() {
-        // 1. Load from shared UserDefaults cache
         let defaults = UserDefaults(suiteName: "group.com.monsterstudio.timeout")
         defaults?.synchronize()
-        let totalDuration = defaults?.double(forKey: "cachedTotalDuration") ?? 0
-        
-        // 2. Update local state
+
+        // Guard against stale cache from a previous day
+        let cachedDateTS = defaults?.double(forKey: "cachedDataDate") ?? 0
+        let cachedDate = Date(timeIntervalSince1970: cachedDateTS)
+        let cacheIsFromToday = Calendar.current.isDateInToday(cachedDate)
+
+        let totalDuration: Double
+        if cacheIsFromToday {
+            totalDuration = defaults?.double(forKey: "cachedTotalDuration") ?? 0
+        } else {
+            // Cache is from a previous day — don't show it; extension will refresh shortly
+            totalDuration = 0
+        }
+
         self.localUsageSeconds = Int(totalDuration)
-        
-        // 3. Sync to Supabase
+
         Task {
             await authVM.syncDailyStats(
                 usageSeconds: Int(totalDuration),

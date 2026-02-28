@@ -1,5 +1,25 @@
 import SwiftUI
 import DeviceActivity
+import UIKit
+
+// Forces the UIHostingController's underlying UIView background to black,
+// bypassing SwiftUI modifier limitations inside sheet presentations.
+private struct BlackSheetBackground: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        DispatchQueue.main.async {
+            var current: UIView? = view
+            for _ in 0..<10 {
+                guard let parent = current?.superview else { break }
+                parent.backgroundColor = .black
+                current = parent
+            }
+        }
+        return view
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}
 
 struct MostUsedAppsView: View {
     @Environment(\.dismiss) var dismiss
@@ -10,6 +30,13 @@ struct MostUsedAppsView: View {
         )
     )
     @State private var refreshID = UUID()
+    @State private var showSkeleton = true
+
+    private var cachedAppCount: Int {
+        let defaults = UserDefaults(suiteName: "group.com.monsterstudio.timeout")
+        let count = defaults?.integer(forKey: "cachedAppCount") ?? 0
+        return max(count, 3)
+    }
     
     private var todayString: String {
         let formatter = DateFormatter()
@@ -32,17 +59,12 @@ struct MostUsedAppsView: View {
     
     var body: some View {
         ZStack {
-            // Background matching app theme
-            LinearGradient(
-                gradient: Gradient(stops: [
-                    .init(color: Color(red: 0.18, green: 0.10, blue: 0.28), location: 0.0),
-                    .init(color: Color.black, location: 0.5)
-                ]),
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-            
+            Color.black
+                .ignoresSafeArea()
+
+            BlackSheetBackground()
+                .frame(width: 0, height: 0)
+
             VStack(spacing: 0) {
                 // Header
                 HStack {
@@ -50,9 +72,9 @@ struct MostUsedAppsView: View {
                         .font(.title3)
                         .fontWeight(.bold)
                         .foregroundColor(.white)
-                    
+
                     Spacer()
-                    
+
                     Button {
                         dismiss()
                     } label: {
@@ -67,7 +89,9 @@ struct MostUsedAppsView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 20)
                 .padding(.bottom, 16)
-                
+                .frame(maxWidth: .infinity)
+                .background(Color.black)
+
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 20) {
                         // Apps Section Header
@@ -80,26 +104,90 @@ struct MostUsedAppsView: View {
                             Spacer()
                         }
                         .padding(.horizontal, 20)
-                        
-                        // App list - fixed height to prevent separate scrolling
+
+                        // App list - show skeleton while extension initializes
+                        if showSkeleton {
+                            VStack(spacing: 12) {
+                                ForEach(0..<cachedAppCount, id: \.self) { _ in
+                                    AppUsageSkeletonRow()
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                        }
                         DeviceActivityReport(.init(rawValue: "Total Activity Scrollable"), filter: filter)
                             .id(refreshID)
-                            .frame(height: 600)
+                            .frame(minHeight: showSkeleton ? 0 : 400)
+                            .opacity(showSkeleton ? 0 : 1)
+                            .background(Color.black)
                     }
+                    .frame(maxWidth: .infinity)
+                    .background(Color.black)
                     .padding(.bottom, 40)
                     .padding(.top, 10)
                 }
+                .background(Color.black)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black)
         }
-        .preferredColorScheme(.dark)
         .onAppear {
+            showSkeleton = true
             filter = DeviceActivityFilter(
                 segment: .daily(
                     during: Calendar.current.dateInterval(of: .day, for: .now)!
                 )
             )
             refreshID = UUID()
+            Task {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                withAnimation(.easeInOut(duration: 0.4)) {
+                    showSkeleton = false
+                }
+            }
         }
+    }
+}
+
+// MARK: - App Usage Skeleton Row
+struct AppUsageSkeletonRow: View {
+    @State private var isAnimating = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color.white.opacity(0.1))
+                .frame(width: 44, height: 44)
+
+            VStack(alignment: .leading, spacing: 8) {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color.white.opacity(0.1))
+                    .frame(width: 120, height: 16)
+
+                HStack(spacing: 16) {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Color.white.opacity(0.05))
+                        .frame(width: 80, height: 12)
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Color.white.opacity(0.05))
+                        .frame(width: 60, height: 12)
+                }
+            }
+
+            Spacer()
+        }
+        .padding(14)
+        .background(Color.white.opacity(0.03))
+        .cornerRadius(14)
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(Color.white.opacity(0.05), lineWidth: 1)
+        )
+        .opacity(isAnimating ? 0.5 : 1.0)
+        .animation(
+            Animation.easeInOut(duration: 0.8).repeatForever(autoreverses: true),
+            value: isAnimating
+        )
+        .onAppear { isAnimating = true }
     }
 }
 
