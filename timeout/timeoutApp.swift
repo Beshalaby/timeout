@@ -2,9 +2,20 @@ import SwiftUI
 import DeviceActivity
 import FamilyControls
 import Supabase
+import UIKit
+
+class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        supportedInterfaceOrientationsFor window: UIWindow?
+    ) -> UIInterfaceOrientationMask {
+        return .portrait
+    }
+}
 
 @main
 struct timeoutApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject var authVM = AuthViewModel()
     @StateObject var groupVM = GroupViewModel()
      
