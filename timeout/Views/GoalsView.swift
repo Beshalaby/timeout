@@ -170,125 +170,112 @@ struct GoalsView: View {
     
     // MARK: - 2. Total Time Section
     private var globalLimitSection: some View {
-        VStack(spacing: 0) {
-            // Main Card
-            VStack(spacing: 12) {
-                // Circular Progress or Icon
-                ZStack {
-                    SwiftUI.Circle()
-                        .stroke(Color.white.opacity(0.1), style: StrokeStyle(lineWidth: 8, lineCap: .round))
-                        .frame(width: 120, height: 120)
-                    
-                    SwiftUI.Circle()
-                        .trim(from: 0, to: 0.75)
-                        .stroke(
-                            LinearGradient(
-                                colors: [Color(red: 0.6, green: 0.4, blue: 0.9), Color(red: 0.4, green: 0.6, blue: 0.9)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            style: StrokeStyle(lineWidth: 8, lineCap: .round)
-                        )
-                        .frame(width: 120, height: 120)
-                        .rotationEffect(.degrees(-90))
-                    
-                    VStack(spacing: 4) {
-                        Text(formatTimeShort(viewModel.dailyLimitMinutes))
-                            .font(.system(size: 28, weight: .bold, design: .rounded))
-                            .foregroundColor(.white)
-                        Text("TOTAL TIME")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(.white.opacity(0.6))
-                            .tracking(1)
-                    }
-                }
-                .padding(.top, 16)
-                
-                // Status - Selected Apps Count
-                let appCount = viewModel.activitySelection.applicationTokens.count
-                let categoryCount = viewModel.activitySelection.categoryTokens.count
-                let totalCount = appCount + categoryCount
-                
-                if totalCount > 0 {
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundColor(.green)
-                            .font(.system(size: 12))
-                        Text("\(totalCount) app\(totalCount == 1 ? "" : "s")/categor\(categoryCount == 1 ? "y" : "ies") monitored")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(.white.opacity(0.6))
-                    }
-                } else {
-                    HStack(spacing: 4) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(.orange)
-                            .font(.system(size: 12))
-                        Text("Select apps to monitor")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(.orange)
-                    }
-                }
-                
-                // Button Row
-                HStack(spacing: 12) {
-                    // Apps Selection Button
-                    Button {
-                        haptic.impactOccurred()
-                        isPickerPresented = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "apps.iphone")
-                            Text("Apps")
-                        }
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 10)
-                        .background(
-                            Capsule()
-                                .fill(totalCount == 0 ? Color.orange.opacity(0.3) : Color.white.opacity(0.1))
-                                .overlay(
-                                    Capsule().stroke(totalCount == 0 ? Color.orange.opacity(0.5) : Color.white.opacity(0.1), lineWidth: 1)
-                                )
-                        )
-                    }
-                    
-                    // Adjust Time Button
-                    Button {
-                        haptic.impactOccurred()
-                        isTimeEditorPresented = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "slider.horizontal.3")
-                            Text("Limit")
-                        }
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 10)
-                        .background(
-                            Capsule()
-                                .fill(Color.white.opacity(0.1))
-                                .overlay(
-                                    Capsule().stroke(Color.white.opacity(0.1), lineWidth: 1)
-                                )
-                        )
-                    }
-                }
-                .padding(.bottom, 16)
-            }
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 32, style: .continuous)
-                    .fill(Color(red: 0.15, green: 0.12, blue: 0.22).opacity(0.5))
-                    .background(.ultraThinMaterial)
-                    .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 32, style: .continuous)
-                            .stroke(Color.white.opacity(0.1), lineWidth: 1)
-                    )
-            )
+        VStack(spacing: 10) {
+            limitHeaderRow
+            limitActionButtons
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
+        .background(limitCardBackground)
+        .opacity(viewModel.isLimitEnabled ? 1.0 : 0.55)
+        .animation(.easeInOut(duration: 0.2), value: viewModel.isLimitEnabled)
+    }
+
+    @ViewBuilder
+    private var limitHeaderRow: some View {
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("DISTRACTING APP LIMIT")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(.gray)
+                    .tracking(1)
+                Text(formatTimeShort(viewModel.dailyLimitMinutes))
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+            }
+            Spacer()
+            Button {
+                haptic.impactOccurred()
+                viewModel.isLimitEnabled.toggle()
+                viewModel.saveSelection()
+            } label: {
+                limitToggleLabel
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var limitToggleLabel: some View {
+        let label = viewModel.isLimitEnabled ? "ON" : "OFF"
+        let fg: Color = viewModel.isLimitEnabled ? .black : .white.opacity(0.5)
+        let bg: Color = viewModel.isLimitEnabled ? Color(red: 0.6, green: 0.4, blue: 0.9) : Color.white.opacity(0.12)
+        Text(label)
+            .font(.system(size: 12, weight: .bold))
+            .foregroundColor(fg)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(bg))
+    }
+
+    @ViewBuilder
+    private var limitActionButtons: some View {
+        let appCount = viewModel.activitySelection.applicationTokens.count
+        let categoryCount = viewModel.activitySelection.categoryTokens.count
+        let totalCount = appCount + categoryCount
+        let appsLabel = totalCount > 0 ? "\(totalCount) App\(totalCount == 1 ? "" : "s")" : "Select Apps"
+        let appsHasSel = totalCount > 0
+        HStack(spacing: 10) {
+            Button {
+                haptic.impactOccurred()
+                isPickerPresented = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "apps.iphone")
+                    Text(appsLabel)
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(
+                    Capsule()
+                        .fill(appsHasSel ? Color.white.opacity(0.1) : Color.orange.opacity(0.25))
+                        .overlay(Capsule().stroke(appsHasSel ? Color.white.opacity(0.08) : Color.orange.opacity(0.4), lineWidth: 1))
+                )
+            }
+            Button {
+                haptic.impactOccurred()
+                isTimeEditorPresented = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "slider.horizontal.3")
+                    Text("Limit")
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(
+                    Capsule()
+                        .fill(Color.white.opacity(0.1))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 1))
+                )
+            }
+            Spacer()
+        }
+    }
+
+    private var limitCardBackground: some View {
+        let strokeColor: Color = viewModel.isLimitEnabled
+            ? Color(red: 0.6, green: 0.4, blue: 0.9).opacity(0.35)
+            : Color.white.opacity(0.08)
+        return RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .fill(Color(red: 0.15, green: 0.12, blue: 0.22).opacity(0.6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(strokeColor, lineWidth: 1)
+            )
     }
     
     // MARK: - 3. Included Apps Section
