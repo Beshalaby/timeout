@@ -41,10 +41,10 @@ extension DeviceActivityReport.Context {
 }
 
 struct TotalActivityScrollableReport: DeviceActivityReportScene {
-    let context: DeviceActivityReport.Context = .totalActivityScrollable
+    nonisolated let context: DeviceActivityReport.Context = .totalActivityScrollable
     let content: ([AppDeviceActivity]) -> TotalActivityScrollView
-    
-    func makeConfiguration(representing data: DeviceActivityResults<DeviceActivityData>) async -> [AppDeviceActivity] {
+
+    nonisolated func makeConfiguration(representing data: DeviceActivityResults<DeviceActivityData>) async -> [AppDeviceActivity] {
         return await TotalActivityLogic.makeAppList(representing: data)
     }
 }

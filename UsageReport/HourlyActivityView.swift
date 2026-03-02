@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct HourlyUsage: Identifiable, Codable {
-    let id = UUID()
+    var id = UUID()
     let date: Date
     let duration: TimeInterval
 }

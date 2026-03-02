@@ -4,10 +4,10 @@ import ExtensionKit
 import ManagedSettings
 
 struct HourlyActivityReport: DeviceActivityReportScene {
-    let context: DeviceActivityReport.Context = .hourlyActivity
+    nonisolated let context: DeviceActivityReport.Context = .hourlyActivity
     let content: ([HourlyUsage]) -> HourlyActivityView
-    
-    func makeConfiguration(representing data: DeviceActivityResults<DeviceActivityData>) async -> [HourlyUsage] {
+
+    nonisolated func makeConfiguration(representing data: DeviceActivityResults<DeviceActivityData>) async -> [HourlyUsage] {
         var hourlyData: [Date: TimeInterval] = [:]
         
         // Initialize all hours of the day with 0

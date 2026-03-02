@@ -12,10 +12,10 @@ struct AppDeviceActivity: Identifiable {
 }
 
 struct TotalActivityReport: DeviceActivityReportScene {
-    let context: DeviceActivityReport.Context = .totalActivity
+    nonisolated let context: DeviceActivityReport.Context = .totalActivity
     let content: ([AppDeviceActivity]) -> TotalActivityView
-    
-    func makeConfiguration(representing data: DeviceActivityResults<DeviceActivityData>) async -> [AppDeviceActivity] {
+
+    nonisolated func makeConfiguration(representing data: DeviceActivityResults<DeviceActivityData>) async -> [AppDeviceActivity] {
         print("🔵 TotalActivityReport.makeConfiguration called at \(Date())")
         let apps = await TotalActivityLogic.makeAppList(representing: data)
         // Cache total duration and pickup count
@@ -26,10 +26,10 @@ struct TotalActivityReport: DeviceActivityReportScene {
 }
 
 struct TotalTimeReport: DeviceActivityReportScene {
-    let context: DeviceActivityReport.Context = .totalTime
+    nonisolated let context: DeviceActivityReport.Context = .totalTime
     let content: ([AppDeviceActivity]) -> TotalHeaderView
-    
-    func makeConfiguration(representing data: DeviceActivityResults<DeviceActivityData>) async -> [AppDeviceActivity] {
+
+    nonisolated func makeConfiguration(representing data: DeviceActivityResults<DeviceActivityData>) async -> [AppDeviceActivity] {
         print("🟢 TotalTimeReport.makeConfiguration called at \(Date())")
         let apps = await TotalActivityLogic.makeAppList(representing: data)
         // Cache total duration
@@ -42,12 +42,12 @@ struct TotalTimeReport: DeviceActivityReportScene {
 // Shared cache for screen time data
 class ScreenTimeCache {
     static let shared = ScreenTimeCache()
-    
+
     private let defaults = UserDefaults(suiteName: "group.com.monsterstudio.timeout")
-    
+
     private init() {}
-    
-    func cacheTotalData(apps: [AppDeviceActivity]) {
+
+    nonisolated func cacheTotalData(apps: [AppDeviceActivity]) {
         let totalDuration = apps.reduce(0) { $0 + $1.duration }
         let totalPickups = apps.reduce(0) { $0 + $1.pickups }
         let appCount = apps.count
