@@ -171,12 +171,14 @@ struct HomeView: View {
             }
             .onAppear {
                 refreshData()
+                // Read from UserDefaults cache immediately so the progress bars
+                // show real data on first render, before any network calls.
+                syncUsageData()
                 Task {
                     if groupVM.circle == nil {
                         await groupVM.loadData()
                     }
                     await groupVM.loadMembersWithProfiles()
-                    syncUsageData()
                     // DeviceActivityReport extension runs asynchronously after the view renders.
                     // Wait for it to finish writing the updated cache, then re-sync.
                     try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -338,7 +340,7 @@ struct PaceRow: View {
                             .font(.system(size: 10, weight: .bold))
                             .foregroundColor(.white)
                     }
-                    .offset(x: barWidth - 12) // Center thumb on end of bar
+                    .offset(x: max(0, barWidth - 12)) // Center thumb on end of bar; clamp to 0 when progress is near zero
                 }
             }
             .frame(height: 24) // Increase height to fit thumb
