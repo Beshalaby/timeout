@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import CoreMedia
 
 struct SplashView: View {
     @Binding var isActive: Bool
@@ -17,32 +18,57 @@ struct SplashView: View {
                     .edgesIgnoringSafeArea(.all)
                     .opacity(opacity)
                     .onAppear {
+                        // Skip first 2 frames (approx 0.06s at 30fps, using 0.1s to be safe/noticeable)
+                        let targetTime = CMTime(seconds: 0.1, preferredTimescale: 600)
+                        player.seek(to: targetTime, toleranceBefore: .zero, toleranceAfter: .zero)
+                        
                         player.play()
-                        withAnimation(.easeIn(duration: 0.8)) {
+                        player.rate = 2.0 // Double speed
+                        withAnimation(.easeIn(duration: 0.4)) { // Faster fade in
                             opacity = 1.0
                         }
                     }
             }
         }
         .onAppear {
+            print("🎬 SplashView onAppear")
             setupPlayer()
+        }
+        .onDisappear {
+            print("🎬 SplashView onDisappear")
+        }
+        .onTapGesture {
+            print("🎬 SplashView tapped! Dismissing...")
+            withAnimation {
+                isActive = false
+            }
+        }
+        // Robust fallback timer strictly tied to view lifetime
+        .task {
+            print("⏳ Splash fallback timer started")
+            try? await Task.sleep(nanoseconds: 5 * 1_000_000_000)
+            if isActive {
+                print("⚠️ Splash fallback timer triggered")
+                withAnimation {
+                    isActive = false
+                }
+            }
         }
     }
     
     private func setupPlayer() {
         guard let url = Bundle.main.url(forResource: "timeout_animation", withExtension: "mp4") else {
             print("❌ Splash video not found!")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                withAnimation {
-                    isActive = false
-                }
-            }
+            isActive = false // Immediate dismiss if no video
             return
         }
+        
+        // ... (rest of setup)
         
         let playerItem = AVPlayerItem(url: url)
         let player = AVPlayer(playerItem: playerItem)
         player.volume = 0
+        player.isMuted = true
         self.player = player
         
         NotificationCenter.default.addObserver(
@@ -50,10 +76,12 @@ struct SplashView: View {
             object: playerItem,
             queue: .main
         ) { _ in
-            withAnimation(.easeOut(duration: 0.5)) {
+            withAnimation(.easeOut(duration: 0.3)) { // Faster fade out
                 isActive = false
             }
         }
+        
+
     }
 }
 

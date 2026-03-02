@@ -24,8 +24,8 @@ class SupabaseManager: ObservableObject {
     
     // MARK: - Auth
     
-    func signUp(email: String, password: String) async throws -> AuthResponse {
-        return try await client.auth.signUp(email: email, password: password)
+    func signUp(email: String, password: String, data: [String: AnyJSON] = [:]) async throws -> AuthResponse {
+        return try await client.auth.signUp(email: email, password: password, data: data)
     }
     
     func signIn(email: String, password: String) async throws -> Session {
@@ -42,16 +42,31 @@ class SupabaseManager: ObservableObject {
         return try await client.auth.verifyOTP(email: email, token: token, type: .signup)
     }
     
-    func getCurrentSession() async throws -> Session? {
-        return try await client.auth.session
+    func signInWithGoogle() async throws -> URL {
+        // This returns the URL that the view should open in a SafariView or external browser
+        let url = try await client.auth.getOAuthSignInURL(provider: .google, redirectTo: URL(string: "com.monsterstudio.timeout://login-callback"))
+        return url
     }
     
-    func getCurrentUser() async throws -> User? {
-        // v2 usually uses client.auth.currentUser or similar.
-        // If client.auth.user is removed, we rely on session.user
-        let user = try await client.auth.session.user
-        print("DEBUG: getCurrentUser() returning user ID: \(user.id), email: \(user.email ?? "no email")")
-        return user
+    func resetPassword(email: String) async throws {
+        try await client.auth.resetPasswordForEmail(email, redirectTo: URL(string: "com.monsterstudio.timeout://reset-callback"))
+    }
+    
+    func getCurrentSession() async -> Session? {
+        do {
+            return try await client.auth.session
+        } catch {
+            return nil
+        }
+    }
+    
+    func getCurrentUser() async -> User? {
+        do {
+            let session = try await client.auth.session
+            return session.user
+        } catch {
+            return nil
+        }
     }
     
     func deleteAccount() async throws {
@@ -395,43 +410,33 @@ class SupabaseManager: ObservableObject {
     }
     
     func getCircleMembersWithProfiles(circleId: UUID) async throws -> [(member: CircleMember, profile: Profile)] {
-        struct MemberWithProfile: Decodable {
-            let userId: UUID
-            let circleId: UUID
-            let role: CircleMember.Role
-            let joinedAt: Date
-            let healthScore: Int?
-            let streakDays: Int?
-            let profile: Profile
-            
-            enum CodingKeys: String, CodingKey {
-                case userId = "user_id"
-                case circleId = "circle_id"
-                case role
-                case joinedAt = "joined_at"
-                case healthScore = "health_score"
-                case streakDays = "streak_days"
-                case profile = "profiles"
-            }
-        }
-        
-        let results: [MemberWithProfile] = try await client
+        // 1. Fetch raw members without embedding
+        let members: [CircleMember] = try await client
             .from("circle_members")
-            .select("*, profiles(*)")
+            .select() // No embedding
             .eq("circle_id", value: circleId)
             .execute()
             .value
+            
+        if members.isEmpty { return [] }
         
-        return results.map { result in
-            let member = CircleMember(
-                userId: result.userId,
-                circleId: result.circleId,
-                role: result.role,
-                joinedAt: result.joinedAt,
-                healthScore: result.healthScore,
-                streakDays: result.streakDays
-            )
-            return (member: member, profile: result.profile)
+        // 2. Collect unique user IDs
+        let userIds = Array(Set(members.map { $0.userId }))
+        
+        // 3. Fetch profiles
+        let profiles: [Profile] = try await client
+            .from("profiles")
+            .select()
+            .in("id", values: userIds)
+            .execute()
+            .value
+            
+        // 4. Map together
+        let profilesDict = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0) })
+        
+        return members.compactMap { member in
+            guard let profile = profilesDict[member.userId] else { return nil }
+            return (member: member, profile: profile)
         }
     }
     
@@ -511,15 +516,50 @@ class SupabaseManager: ObservableObject {
     }
     
     func getPendingBailouts(circleId: UUID) async throws -> [BailoutRequest] {
+        // 1. Fetch requests without embedding
         let requests: [BailoutRequest] = try await client
             .from("bailout_requests")
-            .select("*, user:profiles(*)")
+            .select() // No embedding
             .eq("circle_id", value: circleId)
             .eq("status", value: "pending")
             .order("created_at", ascending: false)
             .execute()
             .value
-        return requests
+            
+        if requests.isEmpty { return [] }
+        
+        // 2. Collect unique user IDs
+        let userIds = Array(Set(requests.map { $0.userId }))
+        
+        // 3. Fetch profiles
+        let profiles: [Profile] = try await client
+            .from("profiles")
+            .select()
+            .in("id", values: userIds)
+            .execute()
+            .value
+            
+        // 4. Attach profiles
+        let profilesDict = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0) })
+        
+        return requests.map { request in
+            if let profile = profilesDict[request.userId] {
+                // Reconstruct BailoutRequest with the user attached
+                return BailoutRequest(
+                    id: request.id,
+                    userId: request.userId,
+                    circleId: request.circleId,
+                    status: request.status,
+                    createdAt: request.createdAt,
+                    votesFor: request.votesFor,
+                    votesAgainst: request.votesAgainst,
+                    votedBy: request.votedBy,
+                    reason: request.reason,
+                    user: profile
+                )
+            }
+            return request
+        }
     }
     
     func resolveBailoutRequest(requestId: UUID, status: BailoutRequest.Status) async throws -> BailoutRequest {
@@ -781,8 +821,19 @@ class SupabaseManager: ObservableObject {
                 _ = try await updateCircleName(circleId: proposal.circleId, name: newName)
             }
         case .bailout:
-            // Bailout logic - could extend screen time, etc.
-            break
+            // Grant the requested time by increasing the user's daily limit
+            if let amountString = proposal.metadata?["amount"],
+               let amount = Int(amountString) {
+                let profile = try await getProfile(userId: proposal.userId)
+                let currentLimit = profile.dailyLimitMinutes ?? 120
+                let newLimit = currentLimit + amount
+                let updates: [String: AnyJSON] = [
+                    "daily_limit_minutes": .integer(newLimit),
+                    "updated_at": .string(ISO8601DateFormatter().string(from: Date()))
+                ]
+                try await client.from("profiles").update(updates).eq("id", value: proposal.userId).execute()
+                print("DEBUG: Bailout executed - increased daily limit by \(amount)m to \(newLimit)m for user \(proposal.userId)")
+            }
         case .kickMember:
             if let memberIdString = proposal.metadata?["member_id"],
                let memberId = UUID(uuidString: memberIdString) {
@@ -793,18 +844,51 @@ class SupabaseManager: ObservableObject {
         }
     }
     
+    // MARK: - Time Borrowing
+    
+    func requestBorrow(userId: UUID, circleId: UUID, amountMinutes: Int) async throws -> CircleProposal {
+        let title = "Requesting \(amountMinutes)m"
+        let description = "I need more time today!"
+        let metadata = ["amount": "\(amountMinutes)"]
+        
+        return try await createProposal(
+            circleId: circleId,
+            userId: userId,
+            type: .bailout,
+            title: title,
+            description: description,
+            metadata: metadata
+        )
+    }
+    
+    func lendTime(proposal: CircleProposal, lenderId: UUID) async throws {
+        guard proposal.proposalType == .bailout,
+              let amountString = proposal.metadata?["amount"],
+              let amount = Int(amountString) else {
+            throw NSError(domain: "SupabaseManager", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid borrow request"])
+        }
+        
+        let params: [String: AnyJSON] = [
+            "sender_id": .string(lenderId.uuidString),
+            "receiver_id": .string(proposal.userId.uuidString),
+            "amount": .integer(amount),
+            "proposal_id": .string(proposal.id.uuidString)
+        ]
+        
+        try await client.rpc("transfer_time", params: params).execute()
+    }
+    
     // MARK: - Messages
     
     func sendMessage(circleId: UUID, userId: UUID, content: String) async throws -> Message {
-        struct MessageInsert: Encodable {
-            let circle_id: UUID
-            let user_id: UUID
-            let content: String
-        }
-        
+        let insertData: [String: AnyJSON] = [
+            "circle_id": .string(circleId.uuidString),
+            "user_id": .string(userId.uuidString),
+            "content": .string(content)
+        ]
         let msg: Message = try await client
             .from("messages")
-            .insert(MessageInsert(circle_id: circleId, user_id: userId, content: content))
+            .insert(insertData)
             .select("*, user:profiles(*)")
             .single()
             .execute()
@@ -812,16 +896,55 @@ class SupabaseManager: ObservableObject {
         return msg
     }
     
-    func getMessages(circleId: UUID, limit: Int = 50) async throws -> [Message] {
-        let messages: [Message] = try await client
+    func getMessages(circleId: UUID, limit: Int = 50, before: Date? = nil) async throws -> [Message] {
+        // 1. Fetch raw messages without embedding
+        // Start chain with filters
+        var query = client
             .from("messages")
-            .select("*, user:profiles(*)")
+            .select() // No embedding to avoid relationship errors
             .eq("circle_id", value: circleId)
-            .order("created_at", ascending: true)
+            
+        if let beforeDate = before {
+            // If pagination cursor provided, get messages OLDER than this date
+             query = query.lt("created_at", value: ISO8601DateFormatter().string(from: beforeDate))
+        }
+        
+        // Apply modifiers (order, limit) at the end
+        let messages: [Message] = try await query
+            .order("created_at", ascending: false)
             .limit(limit)
             .execute()
             .value
-        return messages
+            
+        if messages.isEmpty { return [] }
+        
+        // 2. Collect unique user IDs
+        let userIds = Array(Set(messages.map { $0.userId }))
+        
+        // 3. Fetch profiles for these users
+        let profiles: [Profile] = try await client
+            .from("profiles")
+            .select()
+            .in("id", values: userIds)
+            .execute()
+            .value
+            
+        // 4. Attach profiles to messages manually
+        let profilesDict = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0) })
+        
+        let processedMessages = messages.map { message in
+            return Message(
+                id: message.id,
+                circleId: message.circleId,
+                userId: message.userId,
+                content: message.content,
+                createdAt: message.createdAt,
+                user: profilesDict[message.userId]
+            )
+        }
+        
+        // Return sorted chronologically (Oldest -> Newest) for the UI to display correctly
+        return processedMessages.sorted { $0.createdAt < $1.createdAt }
     }
     
     // MARK: - Realtime
@@ -868,7 +991,9 @@ class SupabaseManager: ObservableObject {
 
     func subscribeToMessages(circleId: UUID) -> AsyncThrowingStream<Message, Error> {
         return AsyncThrowingStream { continuation in
-            let channel = client.channel("messages:\(circleId)")
+            // Use a unique channel ID to avoid "already joined" errors if multiple consumers exist or cleanup lagged
+            let channelId = "messages:\(circleId):\(UUID().uuidString)"
+            let channel = client.channel(channelId)
             
             let changeStream = channel.postgresChange(
                 InsertAction.self,
@@ -877,20 +1002,130 @@ class SupabaseManager: ObservableObject {
                 filter: .eq("circle_id", value: circleId.uuidString)
             )
             
-            Task {
-                try? await channel.subscribeWithError()
+            let streamTask = Task {
+                print("DEBUG: Subscribing to messages channel for \(circleId)")
+                do {
+                    // Reverting to subscribeWithError since subscribe() might not return status or be async in this SDK version
+                    try await channel.subscribeWithError()
+                    print("DEBUG: Subscribed successfully")
+                } catch {
+                    print("DEBUG: Subscription error: \(error)")
+                }
+                
                 for await change in changeStream {
+                    print("DEBUG: Realtime message event received")
                     do {
                         let jsonDecoder = JSONDecoder()
                         jsonDecoder.dateDecodingStrategy = .iso8601
                         let data = try JSONEncoder().encode(change.record)
-                        let message = try jsonDecoder.decode(Message.self, from: data)
-                        continuation.yield(message)
+                        
+                        // 1. Decode the basic message (user will be nil)
+                        let rawMessage = try jsonDecoder.decode(Message.self, from: data)
+                        print("DEBUG: Decoded raw message: \(rawMessage.id), content: \(rawMessage.content)")
+                        
+                        // 2. Fetch the user profile
+                        var completedMessage = rawMessage
+                         if let profile = try? await self.getProfile(userId: rawMessage.userId) {
+                            print("DEBUG: Fetched profile for message: \(profile.username ?? "unknown")")
+                            // Reconstruct message with user
+                             completedMessage = Message(
+                                id: rawMessage.id,
+                                circleId: rawMessage.circleId,
+                                userId: rawMessage.userId,
+                                content: rawMessage.content,
+                                createdAt: rawMessage.createdAt,
+                                user: profile
+                            )
+                        } else {
+                            print("DEBUG: Failed to fetch profile for user: \(rawMessage.userId)")
+                        }
+                        
+                        continuation.yield(completedMessage)
                     } catch {
-                        print("Error decoding message: \(error)")
+                        print("DEBUG: Error decoding or processing message: \(error)")
                     }
                 }
+                print("DEBUG: Message stream finished")
                 continuation.finish()
+            }
+            
+            // Handle cancellation/termination
+            continuation.onTermination = { @Sendable _ in
+                print("DEBUG: Message stream terminated for \(circleId)")
+                streamTask.cancel()
+                Task {
+                    await channel.unsubscribe()
+                }
+            }
+        }
+    }
+    
+    func subscribeToProposals(circleId: UUID) -> AsyncThrowingStream<CircleProposal, Error> {
+        return AsyncThrowingStream { continuation in
+            let channelId = "proposals:\(circleId):\(UUID().uuidString)"
+            let channel = client.channel(channelId)
+            
+            let changeStream = channel.postgresChange(
+                AnyAction.self, // Listen for INSERT and UPDATE
+                schema: "public",
+                table: "circle_proposals",
+                filter: .eq("circle_id", value: circleId.uuidString)
+            )
+            
+            let streamTask = Task {
+                print("DEBUG: Subscribing to proposals channel for \(circleId)")
+                do {
+                    try await channel.subscribeWithError()
+                    print("DEBUG: Subscribed to proposals successfully")
+                } catch {
+                    print("DEBUG: Proposal subscription error: \(error)")
+                }
+                
+                for await change in changeStream {
+                    print("DEBUG: Realtime proposal event received")
+                    do {
+                        let jsonDecoder = JSONDecoder()
+                        jsonDecoder.dateDecodingStrategy = .iso8601
+                        
+                        var recordData: Data?
+                        
+                        switch change {
+                        case .insert(let action):
+                            recordData = try JSONEncoder().encode(action.record)
+                        case .update(let action):
+                            recordData = try JSONEncoder().encode(action.record)
+                        default:
+                            print("DEBUG: Ignoring proposal event type")
+                            continue
+                        }
+                        
+                        guard let data = recordData else { continue }
+                        
+                        // 1. Decode basic proposal
+                        let rawProposal = try jsonDecoder.decode(CircleProposal.self, from: data)
+                        print("DEBUG: Decoded proposal: \(rawProposal.title)")
+                        
+                        // 2. Fetch user profile if needed (for avatar/name)
+                        var completedProposal = rawProposal
+                        if let profile = try? await self.getProfile(userId: rawProposal.userId) {
+                            completedProposal = rawProposal.with(user: profile)
+                        }
+                        
+                        continuation.yield(completedProposal)
+                    } catch {
+                         print("DEBUG: Error decoding proposal: \(error)")
+                    }
+                }
+                print("DEBUG: Proposal stream finished")
+                continuation.finish()
+            }
+            
+            continuation.onTermination = { @Sendable _ in
+                print("DEBUG: Proposal stream terminated for \(circleId)")
+                streamTask.cancel()
+                Task {
+                    await channel.unsubscribe()
+                } 
             }
         }
     }

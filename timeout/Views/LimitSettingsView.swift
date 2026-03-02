@@ -33,7 +33,37 @@ struct LimitSettingsView: View {
                     .foregroundColor(.white)
                 }
                 .padding()
-                
+
+                // Restricted Banner
+                if viewModel.isCurrentlyRestricted {
+                    HStack(spacing: 12) {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 24))
+                            .foregroundColor(.red)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Screen Time Limit Reached")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(.white)
+                            Text("Settings are locked until tomorrow.")
+                                .font(.system(size: 12))
+                                .foregroundColor(.white.opacity(0.7))
+                        }
+
+                        Spacer()
+                    }
+                    .padding(16)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color.red.opacity(0.15))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(Color.red.opacity(0.3), lineWidth: 1)
+                            )
+                    )
+                    .padding(.horizontal)
+                }
+
                 // Toggle
                 Toggle("Enable Limit", isOn: $viewModel.isLimitEnabled)
                     .tint(Color(red: 0.45, green: 0.35, blue: 1.0))
@@ -45,21 +75,23 @@ struct LimitSettingsView: View {
                     .onChange(of: viewModel.isLimitEnabled) {
                         viewModel.saveSelection()
                     }
-                
+                    .disabled(viewModel.isCurrentlyRestricted)
+
                 if viewModel.isLimitEnabled {
                     // Time Picker (Simulated as Stepper for simplicity or Wheel)
                     VStack {
                         Text("Daily Limit")
                             .font(.headline)
                             .foregroundColor(.gray)
-                        
+
                         Text("\(Int(viewModel.dailyLimitMinutes / 60))h \(Int(viewModel.dailyLimitMinutes) % 60)m")
                             .font(.system(size: 48, weight: .bold))
                             .foregroundColor(.white)
-                        
+
                         Stepper("", value: $viewModel.dailyLimitMinutes, in: 5...1440, step: 5)
                             .labelsHidden()
                             .colorScheme(.dark)
+                            .disabled(viewModel.isCurrentlyRestricted)
                     }
                     .padding()
                     .background(Color.white.opacity(0.05))
@@ -68,7 +100,7 @@ struct LimitSettingsView: View {
                     .onChange(of: viewModel.dailyLimitMinutes) {
                         viewModel.saveSelection()
                     }
-                    
+
                     // App Selection Button
                     Button {
                         isPickerPresented = true
@@ -85,10 +117,11 @@ struct LimitSettingsView: View {
                         .cornerRadius(12)
                     }
                     .padding(.horizontal)
+                    .disabled(viewModel.isCurrentlyRestricted)
                 }
-                
+
                 Spacer()
-                
+
                 Text("Select categories like Social or specific apps to block when the limit is reached.")
                     .font(.caption)
                     .foregroundColor(.gray)

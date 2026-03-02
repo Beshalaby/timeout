@@ -118,96 +118,150 @@ struct ProposalCardView: View {
                     .frame(height: 1)
                 
                 if proposal.status == .pending {
-                    HStack(spacing: 0) {
-                        
-                        // --- LEFT: REJECT ---
-                        VStack {
-                            Spacer()
-                            
-                            // Button
-                            Button {
-                                toggleVote(approve: false)
-                            } label: {
-                                ZStack {
-                                    if myVoteIsReject {
-                                        Capsule()
-                                            .fill(rejectColor)
-                                            .shadow(color: rejectColor.opacity(0.4), radius: 8, x: 0, y: 4)
-                                    } else {
-                                        Capsule()
-                                            .fill(Color.white.opacity(0.05))
-                                    }
-                                    
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 14, weight: .bold)) // Smaller icon
-                                        Text("No")
-                                            .font(.system(size: 15, weight: .semibold, design: .rounded)) // Smaller text
-                                    }
-                                    .foregroundColor(myVoteIsReject ? .white : .gray)
-                                }
-                                .frame(height: 40) // Reduced height from 50
+                    if proposal.proposalType == .bailout {
+                        // --- BAILOUT / BORROW ACTION ---
+                        if isMyProposal {
+                             Text("Waiting for a lender...")
+                                .font(.caption)
+                                .foregroundColor(.gray)
                                 .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.scale)
-                            
-                            Spacer().frame(height: 8) // Reduced spacer
-                            
-                            // Pile
-                            avatarPile(userIds: rejectorIds, color: rejectColor, alignment: .center)
-                            
-                            Spacer()
-                        }
-                        .padding(12) // Reduced padding
-                        .frame(maxWidth: .infinity)
-                        
-                        // Vertical Divider
-                        Rectangle()
-                            .fill(Color.white.opacity(0.08))
-                            .frame(width: 1)
-                        
-                        // --- RIGHT: APPROVE ---
-                        VStack {
-                             Spacer()
-                            
-                            // Button
+                                .padding(.vertical, 16)
+                        } else {
                             Button {
-                                toggleVote(approve: true)
-                            } label: {
-                                ZStack {
-                                    if myVoteIsApprove {
-                                        Capsule()
-                                            .fill(approveColor)
-                                            .shadow(color: approveColor.opacity(0.4), radius: 8, x: 0, y: 4)
-                                    } else {
-                                        Capsule()
-                                            .fill(Color.white.opacity(0.05))
-                                    }
-                                    
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 14, weight: .bold)) // Smaller icon
-                                        Text("Yes")
-                                            .font(.system(size: 15, weight: .semibold, design: .rounded)) // Smaller text
-                                    }
-                                    .foregroundColor(myVoteIsApprove ? .white : .gray)
+                                let generator = UIImpactFeedbackGenerator(style: .medium)
+                                generator.impactOccurred()
+                                Task {
+                                    await viewModel.lendTime(proposal: proposal)
                                 }
-                                .frame(height: 40) // Reduced height from 50
+                            } label: {
+                                VStack(spacing: 2) {
+                                    if viewModel.isLending {
+                                        ProgressView()
+                                            .tint(.white)
+                                    } else {
+                                        HStack {
+                                            Image(systemName: "heart.fill") // Heart icon for donation
+                                            if let amount = proposal.metadata?["amount"] {
+                                                Text("Donate \(amount)m")
+                                            } else {
+                                                Text("Donate Time")
+                                            }
+                                        }
+                                        .font(.system(size: 15, weight: .bold))
+
+                                        if let amount = proposal.metadata?["amount"] {
+                                            Text("-\(amount)m from your limit")
+                                                .font(.caption2)
+                                                .foregroundColor(.white.opacity(0.8))
+                                        }
+                                    }
+                                }
+                                .foregroundColor(.white)
                                 .frame(maxWidth: .infinity)
+                                .frame(height: 50) // Slightly taller for two lines
+                                .background(
+                                    LinearGradient(colors: [.purple, .blue], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                        .opacity(viewModel.isLending ? 0.5 : 1.0)
+                                )
+                                .cornerRadius(12)
+                                .shadow(color: .purple.opacity(0.3), radius: 8, x: 0, y: 4)
                             }
-                            .buttonStyle(.scale)
-                            
-                            Spacer().frame(height: 8) // Reduced spacer
-                            
-                            // Pile
-                            avatarPile(userIds: approverIds, color: approveColor, alignment: .center)
-                            
-                            Spacer()
+                            .disabled(viewModel.isLending)
+                            .padding(16)
                         }
-                        .padding(12) // Reduced padding
-                        .frame(maxWidth: .infinity)
+                    } else {
+                        // --- STANDARD VOTING ACTION ---
+                        HStack(spacing: 0) {
+                            
+                            // --- LEFT: REJECT ---
+                            VStack {
+                                Spacer()
+                                
+                                // Button
+                                Button {
+                                    toggleVote(approve: false)
+                                } label: {
+                                    ZStack {
+                                        if myVoteIsReject {
+                                            Capsule()
+                                                .fill(rejectColor)
+                                                .shadow(color: rejectColor.opacity(0.4), radius: 8, x: 0, y: 4)
+                                        } else {
+                                            Capsule()
+                                                .fill(Color.white.opacity(0.05))
+                                        }
+                                        
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 14, weight: .bold)) // Smaller icon
+                                            Text("No")
+                                                .font(.system(size: 15, weight: .semibold, design: .rounded)) // Smaller text
+                                        }
+                                        .foregroundColor(myVoteIsReject ? .white : .gray)
+                                    }
+                                    .frame(height: 40) // Reduced height from 50
+                                    .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.scale)
+                                
+                                Spacer().frame(height: 8) // Reduced spacer
+                                
+                                // Pile
+                                avatarPile(userIds: rejectorIds, color: rejectColor, alignment: .center)
+                                
+                                Spacer()
+                            }
+                            .padding(12) // Reduced padding
+                            .frame(maxWidth: .infinity)
+                            
+                            // Vertical Divider
+                            Rectangle()
+                                .fill(Color.white.opacity(0.08))
+                                .frame(width: 1)
+                            
+                            // --- RIGHT: APPROVE ---
+                            VStack {
+                                 Spacer()
+                                
+                                // Button
+                                Button {
+                                    toggleVote(approve: true)
+                                } label: {
+                                    ZStack {
+                                        if myVoteIsApprove {
+                                            Capsule()
+                                                .fill(approveColor)
+                                                .shadow(color: approveColor.opacity(0.4), radius: 8, x: 0, y: 4)
+                                        } else {
+                                            Capsule()
+                                                .fill(Color.white.opacity(0.05))
+                                        }
+                                        
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 14, weight: .bold)) // Smaller icon
+                                            Text("Yes")
+                                                .font(.system(size: 15, weight: .semibold, design: .rounded)) // Smaller text
+                                        }
+                                        .foregroundColor(myVoteIsApprove ? .white : .gray)
+                                    }
+                                    .frame(height: 40) // Reduced height from 50
+                                    .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.scale)
+                                
+                                Spacer().frame(height: 8) // Reduced spacer
+                                
+                                // Pile
+                                avatarPile(userIds: approverIds, color: approveColor, alignment: .center)
+                                
+                                Spacer()
+                            }
+                            .padding(12) // Reduced padding
+                            .frame(maxWidth: .infinity)
+                        }
+                        .frame(height: 90)
                     }
-                    .frame(height: 90)
                 } else {
                     // RESOLVED STATE
                     HStack {
@@ -218,13 +272,24 @@ struct ProposalCardView: View {
                                     .font(.system(size: 24))
                                     .foregroundColor(.white)
                                 
-                                // Dynamic Text: "[User] was granted [Duration] more time"
+                            if proposal.proposalType == .bailout, let amount = proposal.metadata?["amount"] {
+                                Text("Granted \(amount)m")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundColor(.white)
+                                
+                                if let user = proposal.user {
+                                    Text("to \(user.username ?? "user")")
+                                        .font(.caption)
+                                        .foregroundColor(.white.opacity(0.8))
+                                }
+                            } else {
                                 Text(proposal.title.replacingOccurrences(of: "is requesting", with: "was granted"))
-                                    .font(.system(size: 14, weight: .bold)) // Smaller text
+                                    .font(.system(size: 14, weight: .bold))
                                     .foregroundColor(.white)
                                     .multilineTextAlignment(.center)
                                     .lineLimit(2)
                                     .padding(.horizontal, 16)
+                            }
                             }
                         } else {
                             VStack(spacing: 4) {

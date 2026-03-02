@@ -6,11 +6,7 @@ import SwiftUI
 import Combine
 
 class ScreenTimeViewModel: ObservableObject {
-    @Published var blocks: [BlockItem] = [] {
-        didSet {
-            saveBlocks()
-        }
-    }
+    @Published var blocks: [BlockItem] = []
     
     @Published var activitySelection = FamilyActivitySelection()
     @Published var dailyLimitMinutes: Double
@@ -41,28 +37,69 @@ class ScreenTimeViewModel: ObservableObject {
             self.activitySelection = selection
         }
         
-        self.blocks = [] // Initialize first to avoid error before loading
-        loadBlocks()
-        
-        // Setup simple observations to save changes
-        $dailyLimitMinutes
-            .dropFirst()
-            .sink { [weak self] val in
-                self?.defaults.set(val, forKey: "dailyLimitMinutes")
-                self?.scheduleMonitor()
-            }
-            .store(in: &cancellables)
+        self.blocks = [] // Initialize first
+        print("ScreenTimeViewModel init started")
+        // Defer heavy lifting to avoid blocking init
+        Task { @MainActor in
+            print("ScreenTimeViewModel init Task started")
+            loadBlocks()
             
-        $isLimitEnabled
-            .dropFirst()
-            .sink { [weak self] val in
-                self?.defaults.set(val, forKey: "isLimitEnabled")
-                self?.scheduleMonitor()
-            }
-            .store(in: &cancellables)
-        
-        // Start monitoring on init
-        scheduleMonitor()
+            // Setup simple observations to save changes
+            $dailyLimitMinutes
+                .dropFirst()
+                .sink { [weak self] val in
+                    self?.defaults.set(val, forKey: "dailyLimitMinutes")
+                    self?.scheduleMonitor()
+                }
+                .store(in: &cancellables)
+                
+            $isLimitEnabled
+                .dropFirst()
+                .sink { [weak self] val in
+                    self?.defaults.set(val, forKey: "isLimitEnabled")
+                    self?.scheduleMonitor()
+                }
+                .store(in: &cancellables)
+            
+            // Start monitoring
+            print("ScreenTimeViewModel init calling scheduleMonitor")
+            scheduleMonitor()
+            
+            // Check authorization status
+            checkAuthorizationStatus()
+            print("ScreenTimeViewModel init Task ended")
+        }
+    }
+    
+    @Published var authorizationStatus: AuthorizationStatus = .notDetermined
+    
+    var isSelectionEmpty: Bool {
+        activitySelection.applicationTokens.isEmpty && activitySelection.categoryTokens.isEmpty
+    }
+
+    var isCurrentlyRestricted: Bool {
+        guard isLimitEnabled else { return false }
+        let hasSelection = !activitySelection.applicationTokens.isEmpty ||
+                           !activitySelection.categoryTokens.isEmpty
+        guard hasSelection else { return false }
+        let usageSeconds = defaults.double(forKey: "cachedTotalDuration")
+        return usageSeconds / 60.0 >= dailyLimitMinutes
+    }
+    
+    func checkAuthorizationStatus() {
+        Task { @MainActor in
+            self.authorizationStatus = AuthorizationCenter.shared.authorizationStatus
+            print("DEBUG: Authorization Status: \(self.authorizationStatus)")
+        }
+    }
+    
+    func requestAuthorization() async {
+        do {
+            try await AuthorizationCenter.shared.requestAuthorization(for: .individual)
+            checkAuthorizationStatus()
+        } catch {
+            print("Failed to request authorization: \(error)")
+        }
     }
     
     func saveSelection() {
@@ -70,7 +107,7 @@ class ScreenTimeViewModel: ObservableObject {
             defaults.set(data, forKey: "savedSelection")
         }
         
-        // Explicitly force save other values just in case, though sink handles it.
+        // Explicitly force save other values just in case
         defaults.set(dailyLimitMinutes, forKey: "dailyLimitMinutes")
         defaults.set(isLimitEnabled, forKey: "isLimitEnabled")
         
@@ -82,18 +119,21 @@ class ScreenTimeViewModel: ObservableObject {
     
     func addBlock(_ block: BlockItem) {
         blocks.append(block)
+        saveBlocks()
         scheduleMonitor()
     }
     
     func updateBlock(_ block: BlockItem) {
         if let index = blocks.firstIndex(where: { $0.id == block.id }) {
             blocks[index] = block
+            saveBlocks()
             scheduleMonitor()
         }
     }
     
     func deleteBlock(_ block: BlockItem) {
         blocks.removeAll { $0.id == block.id }
+        saveBlocks()
         scheduleMonitor()
     }
     
@@ -136,10 +176,14 @@ class ScreenTimeViewModel: ObservableObject {
     }
     
     func scheduleMonitor() {
+        print("scheduleMonitor called")
         Task {
+            print("scheduleMonitor inner Task started")
             // Perform heavy lifting in background
             center.stopMonitoring()
+            print("stopMonitoring finished")
             store.clearAllSettings()
+            print("clearAllSettings finished")
             
             // Default 24/7 Schedule for legacy/non-scheduled
             let dailySchedule = DeviceActivitySchedule(
@@ -148,14 +192,15 @@ class ScreenTimeViewModel: ObservableObject {
                 repeats: true
             )
             
-            // 1. Schedule Total Time Limit
+            // 1. Schedule Distracted Time Limit
             // Note: DeviceActivityEvent REQUIRES specific apps/categories to monitor.
+            // These are the "Distracting Apps" selected by the user.
             // If user has selected apps/categories, monitor those.
             // The event tracks cumulative usage across the selected items.
-            let hasSelection = !activitySelection.applicationTokens.isEmpty || 
+            let hasSelection = !activitySelection.applicationTokens.isEmpty ||
                               !activitySelection.categoryTokens.isEmpty
-            
-            if hasSelection {
+
+            if hasSelection && isLimitEnabled {
                 let totalTimeEvent = DeviceActivityEvent(
                     applications: activitySelection.applicationTokens,
                     categories: activitySelection.categoryTokens,

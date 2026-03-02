@@ -104,6 +104,13 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		0A1266BC2F2A88AC001138DE /* Exceptions for "timeout" folder in "timeout" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 0A1266B62F2A88AC001138DE /* timeout */;
+		};
 		0A1266F32F2A88FC001138DE /* Exceptions for "ShieldConfiguration" folder in "ShieldConfiguration" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -137,6 +144,9 @@
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		0A1266B92F2A88AC001138DE /* timeout */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				0A1266BC2F2A88AC001138DE /* Exceptions for "timeout" folder in "timeout" target */,
+			);
 			path = timeout;
 			sourceTree = "<group>";
 		};

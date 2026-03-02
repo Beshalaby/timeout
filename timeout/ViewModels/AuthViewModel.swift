@@ -10,30 +10,28 @@ class AuthViewModel: ObservableObject {
     @Published var profile: Profile?
     @Published var isLoading = false
     @Published var errorMessage: String?
+    @Published var infoMessage: String?
+    @Published var awaitingEmailConfirmation = false
     
     private let supabase = SupabaseManager.shared
     
     init() {
-        Task {
-            await checkSession()
-        }
+        // Defer checkSession to onAppear to avoid blocking app launch
     }
     
     func checkSession() async {
-        do {
-            // Fetch session and user concurrently for faster loading
-            async let sessionTask = supabase.getCurrentSession()
-            async let userTask = supabase.getCurrentUser()
-            
-            let (session, user) = try await (sessionTask, userTask)
-            self.session = session
-            self.user = user
-            
-            if let user = self.user {
-                await fetchProfile(userId: user.id)
-            }
-        } catch {
-            print("Session check error: \(error)")
+        print("DEBUG: checkSession() starting")
+        
+        // Fetch session and user (async now due to actor isolation)
+        let session = await supabase.getCurrentSession()
+        let user = await supabase.getCurrentUser()
+        
+        print("DEBUG: checkSession got session: \(String(describing: session)), user: \(user?.email ?? "nil")")
+        self.session = session
+        self.user = user
+        
+        if let user = self.user {
+            await fetchProfile(userId: user.id)
         }
     }
     
@@ -49,6 +47,7 @@ class AuthViewModel: ObservableObject {
     func signIn(email: String, password: String) async {
         isLoading = true
         errorMessage = nil
+        infoMessage = nil
         do {
             _ = try await supabase.signIn(email: email, password: password)
             await checkSession()
@@ -61,15 +60,43 @@ class AuthViewModel: ObservableObject {
     func signUp(email: String, password: String, username: String?) async {
         isLoading = true
         errorMessage = nil
+        infoMessage = nil
         do {
-            _ = try await supabase.signUp(email: email, password: password)
-            // After signup, we might need to wait for email confirmation unless autoconfirm is on.
-            // If session is created properly:
-            await checkSession()
+            var data: [String: AnyJSON] = [:]
+            if let username = username, !username.isEmpty {
+                data["username"] = .string(username)
+            }
             
-            if let user = self.user {
-                _ = try await supabase.getOrCreateProfile(userId: user.id, username: username)
-                await fetchProfile(userId: user.id)
+            let response = try await supabase.signUp(email: email, password: password, data: data)
+            
+            if let session = response.session {
+                // Happy path: Sign up returned a session
+                self.session = session
+                self.user = response.user
+                
+                if let user = self.user {
+                    _ = try await supabase.getOrCreateProfile(userId: user.id, username: username)
+                    await fetchProfile(userId: user.id)
+                }
+            } else {
+                // No session returned (e.g. email confirmation required or implicit login disabled)
+                // Attempt immediate sign in to see if we can get a session
+                do {
+                    let session = try await supabase.signIn(email: email, password: password)
+                    self.session = session
+                    self.user = session.user
+                    
+                    if let user = self.user {
+                        _ = try await supabase.getOrCreateProfile(userId: user.id, username: username)
+                        await fetchProfile(userId: user.id)
+                    }
+                } catch {
+                    // Auto-login failed, likely due to email confirmation requirement
+                    // Fallback to original message
+                    print("Auto-login failed: \(error)")
+                    awaitingEmailConfirmation = true
+                    infoMessage = "Account created! Please check your email to confirm your account."
+                }
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -137,6 +164,57 @@ class AuthViewModel: ObservableObject {
             // But let's assume getProfile will fetch them next time
         } catch {
             print("Sync daily stats error: \(error)")
+        }
+    }
+    
+    func signInWithGoogle() async -> URL? {
+        isLoading = true
+        errorMessage = nil
+        do {
+            let url = try await supabase.signInWithGoogle()
+            isLoading = false
+            return url
+        } catch {
+            errorMessage = error.localizedDescription
+            isLoading = false
+            return nil
+        }
+    }
+    
+    func resetPassword(email: String) async {
+        isLoading = true
+        errorMessage = nil
+        infoMessage = nil
+        do {
+            try await supabase.resetPassword(email: email)
+            infoMessage = "Password reset email sent."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
+    }
+    
+    func handleDeepLink(url: URL) async {
+        print("DEBUG: handleDeepLink called with URL: \(url)")
+        do {
+            try await supabase.client.handle(url)
+            print("DEBUG: supabase.client.handle(url) successful")
+            
+            // Retry checkSession a few times to ensure persistence catches up
+            for i in 0..<3 {
+                await checkSession()
+                if session != nil {
+                    print("DEBUG: Session found on attempt \(i+1)")
+                    awaitingEmailConfirmation = false
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000) // 0.5s delay
+            }
+            
+            print("DEBUG: Session still nil after retries")
+        } catch {
+            print("Handle deep link error: \(error)")
+            errorMessage = "Login failed: \(error.localizedDescription)"
         }
     }
 }

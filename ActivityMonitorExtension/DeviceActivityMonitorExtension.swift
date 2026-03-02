@@ -98,12 +98,22 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
         
         let defaults = UserDefaults(suiteName: "group.com.monsterstudio.timeout")
         
-        // Check if this is the total time limit event (applies to ALL apps)
+        // Check if this is the daily distracting app limit event
         if event == .limitReached {
-            // Apply shields to ALL apps when total time limit is reached
-            // This blocks access to all app categories
-            store.shield.applicationCategories = .all()
-            print("Total Time limit reached: ALL apps are now shielded.")
+            // Load the user's selected apps/categories from shared UserDefaults
+            if let data = defaults?.data(forKey: "savedSelection"),
+               let selection = try? JSONDecoder().decode(FamilyActivitySelection.self, from: data) {
+                store.shield.applications = selection.applicationTokens
+                store.shield.applicationCategories = ShieldSettings.ActivityCategoryPolicy.specific(selection.categoryTokens)
+                store.shield.webDomains = selection.webDomainTokens
+                print("Total Time limit reached: Selected apps/categories are now shielded.")
+            } else {
+                print("Total Time limit reached but failed to load saved selection.")
+            }
+
+            // Cache that the limit was reached
+            defaults?.set(Date().timeIntervalSince1970, forKey: "limitReachedTimestamp")
+
             return
         }
         

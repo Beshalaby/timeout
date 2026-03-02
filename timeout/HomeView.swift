@@ -200,8 +200,10 @@ struct HomeView: View {
                 MostUsedAppsView()
                     .environmentObject(screenTimeVM)
                     .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
-                    .presentationBackground(.black)
+                    .presentationDragIndicator(.hidden)
+                    .presentationBackground {
+                        Color.black
+                    }
             }
             .sheet(isPresented: $showLimitSettings) {
                 LimitSettingsView()

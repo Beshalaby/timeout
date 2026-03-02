@@ -15,6 +15,8 @@ struct OnboardingView: View {
     @State private var targetHours: Int = 2 // New goal
     @State private var commitmentState: Double = 0.0 // 0.0 to 1.0
     @State private var permissionGranted = false
+    @State private var activitySelection = FamilyActivitySelection()
+    @State private var isPickerPresented = false
     
     // Haptics
     let haptics = UIImpactFeedbackGenerator(style: .medium)
@@ -22,7 +24,7 @@ struct OnboardingView: View {
     let selectionHaptics = UISelectionFeedbackGenerator()
     
     let brandPurple = Color(red: 0.54, green: 0.36, blue: 1.0)
-    let totalPages = 16 // Increased to 16
+    let totalPages = 17
     
     var body: some View {
         ZStack {
@@ -82,10 +84,18 @@ struct OnboardingView: View {
                     CommitmentScreen(progress: $commitmentState, brandPurple: brandPurple, onComplete: advance).tag(11)
                     PrePermissionScreen().tag(12)
                     PermissionScreen(granted: $permissionGranted, onRequest: requestPermission).tag(13)
-                    SuccessScreen().tag(14)
-                    ReadyScreen(brandPurple: brandPurple).tag(15)
+                    AppPickerScreen(
+                        selectionCount: activitySelection.applicationTokens.count + activitySelection.categoryTokens.count,
+                        onPickApps: { isPickerPresented = true }
+                    ).tag(14)
+                    SuccessScreen().tag(15)
+                    ReadyScreen(brandPurple: brandPurple).tag(16)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
+                .familyActivityPicker(
+                    isPresented: $isPickerPresented,
+                    selection: $activitySelection
+                )
                 
                 // Bottom
                 VStack(spacing: 16) {
@@ -122,7 +132,10 @@ struct OnboardingView: View {
         switch currentPage {
         case 0: return "Start Journey"
         case 13: return permissionGranted ? "Continue" : "Enable Access"
-        case 15: return "Let's Go 🚀"
+        case 14:
+            let count = activitySelection.applicationTokens.count + activitySelection.categoryTokens.count
+            return count > 0 ? "Continue" : "Select Apps"
+        case 16: return "Let's Go 🚀"
         default: return "Continue"
         }
     }
@@ -138,12 +151,21 @@ struct OnboardingView: View {
     
     private func handleNext() {
         haptics.impactOccurred()
-        
+
         if currentPage == 13 && !permissionGranted {
             requestPermission()
             return
         }
-        
+
+        // On the app picker page, open the picker if nothing selected yet
+        if currentPage == 14 {
+            let count = activitySelection.applicationTokens.count + activitySelection.categoryTokens.count
+            if count == 0 {
+                isPickerPresented = true
+                return
+            }
+        }
+
         if currentPage < totalPages - 1 {
             advance()
         } else {
@@ -180,7 +202,20 @@ struct OnboardingView: View {
         defaults.set(selectedGoal?.rawValue ?? "", forKey: "screenGoal")
         defaults.set(selectedTriggers.map { $0.rawValue }, forKey: "triggers")
         defaults.set(true, forKey: "onboardingCompleted")
-        
+
+        // Save distracting app selection (same key as ScreenTimeViewModel)
+        let hasSelection = !activitySelection.applicationTokens.isEmpty ||
+                           !activitySelection.categoryTokens.isEmpty
+        if let data = try? JSONEncoder().encode(activitySelection) {
+            defaults.set(data, forKey: "savedSelection")
+        }
+
+        // Save daily limit so ScreenTimeViewModel picks it up on first launch
+        if hasSelection {
+            defaults.set(Double(targetHours) * 60.0, forKey: "dailyLimitMinutes")
+            defaults.set(true, forKey: "isLimitEnabled")
+        }
+
         heavyHaptics.impactOccurred()
         withAnimation { showAuth = true }
     }
@@ -780,6 +815,250 @@ struct PermissionScreen: View {
             if granted { Text("✅ Connected").font(.title2).foregroundColor(.green) }
             Spacer()
         }
+    }
+}
+
+struct AppPickerScreen: View {
+    let selectionCount: Int
+    let onPickApps: () -> Void
+
+    @State private var animate = false
+    @State private var showTitle = false
+    @State private var showSubtitle = false
+    @State private var showButton = false
+    @State private var pulseGlow = false
+
+    private let floatingIcons = [
+        "iphone", "bubble.left.fill", "camera.fill", "play.rectangle.fill",
+        "cart.fill", "gamecontroller.fill", "safari", "envelope.fill",
+        "film.fill", "music.note", "newspaper.fill", "photo.fill"
+    ]
+
+    var body: some View {
+        ZStack {
+            // Floating app icons background
+            GeometryReader { proxy in
+                ForEach(0..<floatingIcons.count, id: \.self) { i in
+                    FloatingIcon(
+                        systemName: floatingIcons[i],
+                        size: proxy.size,
+                        index: i,
+                        animate: animate
+                    )
+                }
+            }
+
+            // Radial glow when apps selected
+            if selectionCount > 0 {
+                RadialGradient(
+                    colors: [Color.purple.opacity(0.3), Color.clear],
+                    center: .center,
+                    startRadius: 0,
+                    endRadius: 300
+                )
+                .ignoresSafeArea()
+                .opacity(pulseGlow ? 0.8 : 0.3)
+                .animation(.easeInOut(duration: 2).repeatForever(autoreverses: true), value: pulseGlow)
+            }
+
+            VStack(spacing: 0) {
+                Spacer()
+
+                // Title
+                VStack(spacing: 12) {
+                    Text("Now pick the apps")
+                        .font(.system(size: 34, weight: .bold))
+                        .foregroundColor(.white)
+                        .opacity(showTitle ? 1 : 0)
+                        .offset(y: showTitle ? 0 : 20)
+
+                    Text("that distract you the most")
+                        .font(.system(size: 34, weight: .bold))
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [.purple, .blue],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .opacity(showSubtitle ? 1 : 0)
+                        .offset(y: showSubtitle ? 0 : 20)
+                }
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+
+                Spacer()
+
+                // Central action area
+                ZStack {
+                    // Pulsing rings
+                    ForEach(0..<3, id: \.self) { i in
+                        SwiftUI.Circle()
+                            .stroke(Color.purple.opacity(0.2), lineWidth: 1.5)
+                            .frame(width: 200 + CGFloat(i) * 40, height: 200 + CGFloat(i) * 40)
+                            .scaleEffect(pulseGlow ? 1.1 : 0.95)
+                            .opacity(pulseGlow ? 0.0 : 0.6)
+                            .animation(
+                                .easeOut(duration: 2.5)
+                                    .repeatForever(autoreverses: false)
+                                    .delay(Double(i) * 0.5),
+                                value: pulseGlow
+                            )
+                    }
+
+                    // Main button
+                    Button(action: {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        onPickApps()
+                    }) {
+                        ZStack {
+                            // Glow backdrop
+                            SwiftUI.Circle()
+                                .fill(
+                                    RadialGradient(
+                                        colors: [
+                                            Color.purple.opacity(0.4),
+                                            Color.purple.opacity(0.1),
+                                            Color.clear
+                                        ],
+                                        center: .center,
+                                        startRadius: 30,
+                                        endRadius: 100
+                                    )
+                                )
+                                .frame(width: 200, height: 200)
+                                .scaleEffect(pulseGlow ? 1.15 : 1.0)
+
+                            // Button circle
+                            SwiftUI.Circle()
+                                .fill(
+                                    LinearGradient(
+                                        colors: selectionCount > 0
+                                            ? [Color.green.opacity(0.3), Color.mint.opacity(0.2)]
+                                            : [Color.purple.opacity(0.3), Color.blue.opacity(0.2)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .frame(width: 160, height: 160)
+                                .overlay(
+                                    SwiftUI.Circle()
+                                        .stroke(
+                                            LinearGradient(
+                                                colors: selectionCount > 0
+                                                    ? [Color.green, Color.mint]
+                                                    : [Color.purple, Color.blue],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            ),
+                                            lineWidth: 2
+                                        )
+                                )
+                                .shadow(
+                                    color: selectionCount > 0
+                                        ? Color.green.opacity(0.3)
+                                        : Color.purple.opacity(0.4),
+                                    radius: pulseGlow ? 30 : 15
+                                )
+
+                            // Icon & count
+                            VStack(spacing: 8) {
+                                if selectionCount > 0 {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 44))
+                                        .foregroundStyle(
+                                            LinearGradient(
+                                                colors: [.green, .mint],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            )
+                                        )
+                                        .transition(.scale.combined(with: .opacity))
+
+                                    Text("\(selectionCount) selected")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundColor(.white)
+                                        .transition(.scale.combined(with: .opacity))
+                                } else {
+                                    Image(systemName: "plus.app.fill")
+                                        .font(.system(size: 50))
+                                        .foregroundStyle(
+                                            LinearGradient(
+                                                colors: [.purple, .blue],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            )
+                                        )
+
+                                    Text("Tap to choose")
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundColor(.gray)
+                                }
+                            }
+                            .animation(.spring(response: 0.4, dampingFraction: 0.7), value: selectionCount)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .scaleEffect(showButton ? 1 : 0.5)
+                    .opacity(showButton ? 1 : 0)
+                }
+
+                Spacer()
+
+                Text("You can always change this later")
+                    .font(.system(size: 14))
+                    .foregroundColor(.gray)
+                    .opacity(showButton ? 1 : 0)
+                    .padding(.bottom, 20)
+            }
+        }
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.6).delay(0.2)) { showTitle = true }
+            withAnimation(.easeOut(duration: 0.6).delay(0.5)) { showSubtitle = true }
+            withAnimation(.spring(response: 0.6, dampingFraction: 0.7).delay(0.8)) { showButton = true }
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                animate = true
+                pulseGlow = true
+            }
+        }
+    }
+}
+
+// MARK: - Floating Icon
+
+private struct FloatingIcon: View {
+    let systemName: String
+    let size: CGSize
+    let index: Int
+    let animate: Bool
+
+    // Deterministic "random" based on index
+    private var xPos: CGFloat { CGFloat((index * 73 + 17) % 100) / 100.0 * size.width }
+    private var yPos: CGFloat { CGFloat((index * 47 + 31) % 100) / 100.0 * size.height }
+    private var baseOpacity: Double { 0.08 + Double(index % 4) * 0.04 }
+    private var iconSize: CGFloat { CGFloat(22 + (index % 3) * 6) }
+    private var driftX: CGFloat { CGFloat((index % 2 == 0) ? 12 : -12) }
+    private var driftY: CGFloat { CGFloat((index % 3 == 0) ? -15 : 10) }
+    private var duration: Double { 3.0 + Double(index % 3) * 1.5 }
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: iconSize))
+            .foregroundColor(.purple)
+            .opacity(animate ? baseOpacity + 0.06 : baseOpacity)
+            .position(x: xPos, y: yPos)
+            .offset(
+                x: animate ? driftX : -driftX,
+                y: animate ? driftY : -driftY
+            )
+            .rotationEffect(.degrees(animate ? Double(index % 2 == 0 ? 10 : -10) : 0))
+            .animation(
+                .easeInOut(duration: duration)
+                    .repeatForever(autoreverses: true)
+                    .delay(Double(index) * 0.2),
+                value: animate
+            )
     }
 }
 
