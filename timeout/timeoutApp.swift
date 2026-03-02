@@ -71,6 +71,11 @@ struct timeoutApp: App {
                 }
             }
             .animation(.easeInOut, value: showSplash)
+            .onOpenURL { url in
+                Task {
+                    await authVM.handleDeepLink(url: url)
+                }
+            }
         }
     }
 }
