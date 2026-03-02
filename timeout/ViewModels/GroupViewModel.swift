@@ -32,6 +32,7 @@ class GroupViewModel: ObservableObject {
     @Published var currentUserRole: CircleMember.Role?
     @Published var errorMessage: String?
     @Published var activeProposals: [CircleProposal] = []
+    @Published var isLending = false
 
     private var messageSubscriptionTask: Task<Void, Never>?
     
@@ -375,16 +376,27 @@ class GroupViewModel: ObservableObject {
     
     func removeVote(proposal: CircleProposal) async {
         guard let user = try? await supabase.getCurrentUser() else { return }
-        
+
         do {
             _ = try await supabase.removeVote(proposalId: proposal.id, userId: user.id)
             print("DEBUG: Removed vote")
-            
-            // Allow re-resolution logic if needed, or just let potential deadlock sit (it's safe)
-            // Refresh proposals
             await loadProposals()
         } catch {
             print("DEBUG: Remove vote error: \(error)")
+            self.errorMessage = error.localizedDescription
+        }
+    }
+
+    func lendTime(proposal: CircleProposal) async {
+        guard let user = try? await supabase.getCurrentUser() else { return }
+        isLending = true
+        defer { isLending = false }
+        do {
+            try await supabase.lendTime(proposal: proposal, lenderId: user.id)
+            print("DEBUG: Lent time successfully")
+            await loadProposals()
+        } catch {
+            print("DEBUG: Lend time error: \(error)")
             self.errorMessage = error.localizedDescription
         }
     }
